@@ -8,3 +8,5 @@
 !data/locations.csv
 !data/tashkent-weather-2025.csv
 !data/global-weather-2025.csv
+!superset/dashboard_controls.py
+!superset/dashboard_controls.html
