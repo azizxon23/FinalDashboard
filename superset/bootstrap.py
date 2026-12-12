@@ -197,7 +197,7 @@ def seed_dashboard(app, uri):
     }, weather_sql("dashboard_weather", bucket=True))
     pie = dataset(database, owner, "precipitation_mix_filtered", {
         **common, "component": "TEXT", "amount_mm": "NUMERIC",
-    }, weather_sql("precipitation_mix"))
+    }, weather_sql("precipitation_mix") + " AND amount_mm > 0")
     predictions = dataset(database, owner, "prediction_scenarios_filtered", {
         **common, "bucket": "TIMESTAMP", "scenario": "TEXT",
         "water_litres": "NUMERIC", "area_m2": "NUMERIC", "estimated_days": "NUMERIC",
