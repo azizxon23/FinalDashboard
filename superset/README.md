@@ -12,13 +12,9 @@ Open the [local Superset dashboard](http://localhost:8089/superset/dashboard/tas
 
 ## 1. Show the dataset and the Docker connection
 
-Open the [GitHub dataset at the exact revision Docker uses](https://github.com/azizxon23/dashboard/tree/389d6531d19cec6c2b32facc3721c1b1b97a649d/data). Show the three JSON assets:
+Open the [FinalDashboard repository](https://github.com/azizxon23/FinalDashboard/tree/main/data). The CSV inputs are `locations.csv` (13 reference points), `tashkent-weather-2025.csv` (4,745 daily location records), and `global-weather-2025.csv` (365 estimated global land averages). The source ERA5 snapshots come from Open-Meteo. Reproduce the CSV conversion with `python3 scripts/export_csv.py`.
 
-- [locations.json](https://raw.githubusercontent.com/azizxon23/dashboard/389d6531d19cec6c2b32facc3721c1b1b97a649d/data/locations.json) contains the sampled coordinates.
-- [weather-2025.json](https://raw.githubusercontent.com/azizxon23/dashboard/389d6531d19cec6c2b32facc3721c1b1b97a649d/data/weather-2025.json) contains daily Open-Meteo ERA5 data for the city reference and 12 districts. The `scripts/snapshot.mjs` script documents and reproduces the download.
-- [global-2025.json](https://raw.githubusercontent.com/azizxon23/dashboard/389d6531d19cec6c2b32facc3721c1b1b97a649d/data/global-2025.json) contains the daily global land estimate derived from 35 ERA5 land points. The `scripts/global-snapshot.mjs` script reproduces the estimate.
-
-In VS Code's terminal, show the three Compose services and the import log:
+In your terminal, show the Compose services and import log:
 
 ```sh
 cd superset
@@ -26,7 +22,7 @@ docker compose ps -a
 docker compose logs init
 ```
 
-In order, Docker Compose starts PostgreSQL (`db`), runs the Python importer in the one-shot `init` container, and starts Superset (`app`) after initialization succeeds. It is expected for `init` to show **Exited (0)**. The loader in [bootstrap.py](bootstrap.py) downloads each file from GitHub, verifies the SHA-256 checksum, and inserts the raw JSON into `weather.source_file`. PostgreSQL executes [transform.sql](transform.sql) to split the arrays into typed rows. In DBeaver, the first statement in [presentation.sql](presentation.sql) shows the URL, checksum and load timestamp. The second shows the resulting daily records. There are 4,745 local observations (13 × 365) and 365 global estimates stored once each.
+The `build.context` in [compose.yaml](compose.yaml) points to GitHub. Docker BuildKit fetches that revision and uses the remote Dockerfile, SQL, Python, and CSVs to build the image. Compose starts PostgreSQL, the one-shot `init` container, and then Superset. `init` exits with code 0 on success. [bootstrap.py](bootstrap.py) parses the CSVs, records each source URL and checksum, and loads the rows into `weather.source_file`. PostgreSQL runs [transform.sql](transform.sql) to populate the typed tables. To pin an exact revision, run `DASHBOARD_GIT_REF=<commit> python3 superset/start.py` from the project root. The local `.env` keeps your passwords separately.
 
 ## 2. Show the relationships in DBeaver
 
@@ -42,7 +38,7 @@ Statements 3–5 in [presentation.sql](presentation.sql) demonstrate these relat
 
 ## 3. Show the Superset visuals
 
-Set **District** to **Bektemir**, use October 1, 2025 through January 1, 2026 (exclusive), and apply the date filter.
+Set **District** to **Bektemir**, use October 1, 2025 through January 1, 2026 (exclusive), and click **Apply filters**. You can also select calendar months or choose which weather series to show. For the prediction, choose a crop-demand scenario, 5/10/20 L, and 0.5/1/2 m². The weather comparison filter applies to the weather time series. The three prediction inputs apply to the prediction chart and table.
 
 - The **rainfall bar chart** compares monthly totals.
 - The **ET₀, ET₀ minus precipitation, and temperature lines** show how the values change over time. A negative ET₀-minus-precipitation means precipitation exceeded reference demand.
@@ -57,14 +53,14 @@ Ask **How long could 10 L cover the modeled crop water demand on a 1 m² plot un
 
 For each day, PostgreSQL calculates **daily demand (L) = ET₀ (mm) × crop coefficient × plot area (m²)**. One millimetre over one square metre equals one litre. For example, if ET₀ is 4 mm and the coefficient is 1, demand on a 1 m² plot is 4 L that day. PostgreSQL adds daily demand until it reaches 10 L. On the crossing day it estimates a fraction of a day, assuming an even rate within the day. If the available record ends first, the table shows the status and leaves the estimated duration blank.
 
-Use July 1, 2025 as the start date. Run statement 7, then change 10 to 20 litres or change the area from 1 m² to 2 m². Statement 8 displays the same values Superset reads. The coefficients 0.70, 1.00 and 1.15 are illustrative scenarios. Explain that this is a historical weather replay and a baseline for your dissertation. It estimates how long water could cover crop demand under the assumptions. Actual field estimates need rainfall effectiveness, soil storage, irrigation losses, and crop-stage measurements. [FAO-56 crop coefficient method](https://www.fao.org/4/x0490e/x0490e0a.htm)
+Use July 1, 2025 as the start date. Run statement 7, then change 10 to 20 litres or change the area from 1 m² to 2 m². Statement 8 displays the same values Superset reads with 10 L and 1 m². In Superset, change **Water available** to 20 L and click **Apply filters**. The prediction chart and table rerun the PostgreSQL query automatically. The coefficients 0.70, 1.00 and 1.15 are illustrative scenarios. Explain that this is a historical weather replay and a baseline for your dissertation. It estimates how long water could cover crop demand under the assumptions. Actual field estimates need rainfall effectiveness, soil storage, irrigation losses, and crop-stage measurements. [FAO-56 crop coefficient method](https://www.fao.org/4/x0490e/x0490e0a.htm)
 
 ### Show exactly how the prediction is linked in Docker
 
 Open `compose.yaml`, then `schema.sql`, then the SQL query in DBeaver. The picture is:
 
 ```text
-GitHub JSON → Docker init → PostgreSQL source_file → weather.observation
+GitHub code and CSVs → Docker build and init → PostgreSQL source_file → weather.observation
                                      weather.observation + crop scenario
                                                        ↓
                          PostgreSQL weather.predict_water_duration(...)

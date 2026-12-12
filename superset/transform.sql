@@ -1,42 +1,42 @@
 INSERT INTO weather.location(location_id, name)
-SELECT loc->>'id', loc->>'name'
-FROM weather.source_file f CROSS JOIN LATERAL jsonb_array_elements(f.payload) loc
-WHERE f.filename = 'locations.json'
+SELECT item.location_id, item.name
+FROM weather.source_file f
+CROSS JOIN LATERAL jsonb_to_recordset(f.payload) AS item(location_id text, name text)
+WHERE f.filename = 'locations.csv'
 ON CONFLICT (location_id) DO UPDATE SET name = EXCLUDED.name;
 
 INSERT INTO weather.location_profile
-SELECT loc->>'id', (loc->>'lat')::double precision, (loc->>'lon')::double precision,
-       (weather.payload->(loc->>'id')->>'latitude')::double precision,
-       (weather.payload->(loc->>'id')->>'longitude')::double precision
-FROM weather.source_file locations
-CROSS JOIN LATERAL jsonb_array_elements(locations.payload) loc
-JOIN weather.source_file weather ON weather.filename = 'weather-2025.json'
-WHERE locations.filename = 'locations.json'
+SELECT item.*
+FROM weather.source_file f
+CROSS JOIN LATERAL jsonb_to_recordset(f.payload) AS item(
+    location_id text, sample_latitude double precision, sample_longitude double precision,
+    grid_latitude double precision, grid_longitude double precision
+)
+WHERE f.filename = 'locations.csv'
 ON CONFLICT (location_id) DO UPDATE SET
     sample_latitude = EXCLUDED.sample_latitude, sample_longitude = EXCLUDED.sample_longitude,
     grid_latitude = EXCLUDED.grid_latitude, grid_longitude = EXCLUDED.grid_longitude;
 
 INSERT INTO weather.observation
-SELECT location_id, time_entry::date, (daily->'rain_sum'->>idx)::numeric,
-       (daily->'precipitation_sum'->>idx)::numeric, (daily->'et0_fao_evapotranspiration'->>idx)::numeric,
-       (daily->'temperature_2m_mean'->>idx)::numeric, (daily->'relative_humidity_2m_mean'->>idx)::numeric,
-       (daily->'wind_speed_10m_mean'->>idx)::numeric
+SELECT item.*
 FROM weather.source_file f
-CROSS JOIN LATERAL jsonb_each(f.payload) item(location_id, entry)
-CROSS JOIN LATERAL (SELECT entry->'daily' AS daily) d
-CROSS JOIN LATERAL jsonb_array_elements_text(daily->'time') WITH ORDINALITY t(time_entry, ordinal)
-CROSS JOIN LATERAL (SELECT (ordinal - 1)::integer AS idx) n
-WHERE f.filename = 'weather-2025.json'
+CROSS JOIN LATERAL jsonb_to_recordset(f.payload) AS item(
+    location_id text, day date, rainfall_mm numeric, precipitation_mm numeric,
+    et0_mm numeric, temperature_c numeric, humidity_pct numeric, wind_kmh numeric
+)
+WHERE f.filename = 'tashkent-weather-2025.csv'
 ON CONFLICT (location_id, day) DO UPDATE SET
     rainfall_mm = EXCLUDED.rainfall_mm, precipitation_mm = EXCLUDED.precipitation_mm,
     et0_mm = EXCLUDED.et0_mm, temperature_c = EXCLUDED.temperature_c,
     humidity_pct = EXCLUDED.humidity_pct, wind_kmh = EXCLUDED.wind_kmh;
 
 INSERT INTO weather.global_observation
-SELECT (item->>'date')::date, (item->>'rain_sum')::numeric, (item->>'precipitation_sum')::numeric,
-       (item->>'et0_fao_evapotranspiration')::numeric, (item->>'temperature_2m_mean')::numeric
-FROM weather.source_file f CROSS JOIN LATERAL jsonb_array_elements(f.payload) item
-WHERE f.filename = 'global-2025.json'
+SELECT item.*
+FROM weather.source_file f
+CROSS JOIN LATERAL jsonb_to_recordset(f.payload) AS item(
+    day date, rainfall_mm numeric, precipitation_mm numeric, et0_mm numeric, temperature_c numeric
+)
+WHERE f.filename = 'global-weather-2025.csv'
 ON CONFLICT (day) DO UPDATE SET
     rainfall_mm = EXCLUDED.rainfall_mm, precipitation_mm = EXCLUDED.precipitation_mm,
     et0_mm = EXCLUDED.et0_mm, temperature_c = EXCLUDED.temperature_c;

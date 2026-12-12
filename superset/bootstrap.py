@@ -1,9 +1,10 @@
-"""Import the bundled ERA5 snapshot and seed a native Superset dashboard."""
+"""Load the GitHub-sourced CSV snapshot and provision the Superset dashboard."""
+import csv
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
-from urllib.request import urlopen
+from io import StringIO
 from uuid import uuid5, NAMESPACE_URL
 
 from sqlalchemy import create_engine, text
@@ -11,12 +12,7 @@ from superset.app import create_app
 
 
 FILES = Path(__file__).resolve().parent
-GITHUB_DATA = "https://raw.githubusercontent.com/azizxon23/dashboard/389d6531d19cec6c2b32facc3721c1b1b97a649d/data/"
-DATA_HASHES = {
-    "locations.json": "bf974af4d85bb4f20b4707775f7ec955db1d6ba6b3d83cfcec3df98acfc3df81",
-    "weather-2025.json": "0555dab2a0ce0f587e56d33626291274434527b35f1e991cd1e0d7a43461b037",
-    "global-2025.json": "b8b72c3116c624ac8897b3be894fac73d493d6b6c922b741b6e0ef3c1bdf7b6f",
-}
+DATA_FILES = ("locations.csv", "tashkent-weather-2025.csv", "global-weather-2025.csv")
 SCHEMA = "weather"
 TABLE = "dashboard_weather"
 SLUG = "tashkent-irrigation"
@@ -30,19 +26,19 @@ CHARTS = (
 )
 
 
-def fetch_dataset():
-    for filename, expected in DATA_HASHES.items():
-        url = GITHUB_DATA + filename
-        with urlopen(url, timeout=25) as response:
-            content = response.read()
-        if sha256(content).hexdigest() != expected:
-            raise ValueError(f"GitHub dataset checksum mismatch for {filename}")
-        print(f"Downloaded and verified {filename} from {url}", flush=True)
-        yield {"filename": filename, "url": url, "sha": expected, "payload": content.decode()}
+def read_dataset():
+    revision = os.environ["DASHBOARD_GIT_REF"]
+    github = f"https://github.com/azizxon23/FinalDashboard/blob/{revision}/data/"
+    for filename in DATA_FILES:
+        content = (Path("/opt/weather-data") / filename).read_bytes()
+        records = list(csv.DictReader(StringIO(content.decode("utf-8"), newline="")))
+        print(f"Loaded {len(records)} CSV records from {github}{filename}", flush=True)
+        yield {"filename": filename, "url": github + filename,
+               "sha": sha256(content).hexdigest(), "payload": json.dumps(records)}
 
 
 def seed_weather(uri):
-    sources = list(fetch_dataset())
+    sources = list(read_dataset())
     engine = create_engine(uri, hide_parameters=True)
     with engine.begin() as conn:
         conn.exec_driver_sql((FILES / "schema.sql").read_text())
@@ -72,13 +68,14 @@ def dataset(database, owner, name, columns):
     table = db.session.query(SqlaTable).filter_by(database=database, schema=SCHEMA, table_name=name).first()
     if table is None:
         table = SqlaTable(table_name=name, schema=SCHEMA, database=database, owners=[owner],
-                          main_dttm_col="day", columns=[
-                              TableColumn(column_name=column, type=kind, is_dttm=column == "day",
-                                          filterable=True, groupby=True)
-                              for column, kind in columns.items()
-                          ])
+                          main_dttm_col="day")
         db.session.add(table)
-        db.session.flush()
+    existing = {column.column_name for column in table.columns}
+    table.columns.extend(
+        TableColumn(column_name=column, type=kind, is_dttm=column == "day", filterable=True, groupby=True)
+        for column, kind in columns.items() if column not in existing
+    )
+    db.session.flush()
     return table
 
 
@@ -162,7 +159,7 @@ def seed_dashboard(app, uri):
         database.set_sqlalchemy_uri(uri)
         db.session.add(database)
         db.session.flush()
-    common = {"day": "TIMESTAMP", "location": "TEXT"}
+    common = {"day": "TIMESTAMP", "location": "TEXT", "month": "TEXT"}
     table = dataset(database, owner, TABLE, {
         **common, "series": "TEXT", **{key: "NUMERIC" for _, key, _ in CHARTS},
     })
@@ -172,20 +169,20 @@ def seed_dashboard(app, uri):
     predictions = dataset(database, owner, "prediction_scenarios", {
         **common, "scenario": "TEXT", "kc": "NUMERIC",
         "water_litres": "NUMERIC", "area_m2": "NUMERIC", "estimated_days": "NUMERIC",
-        "depletion_date": "DATE", "covered_days": "INTEGER", "status": "TEXT",
+        "depletion_date": "DATE", "covered_days": "INTEGER", "status": "TEXT", "prediction_series": "TEXT",
     })
     charts = [make_chart(*spec, table, owner) for spec in CHARTS]
     charts.append(store_chart("Precipitation composition (water equivalent)", "precipitation_mix", pie, owner, {
         "viz_type": "pie", "groupby": ["component"], "metric": sql_metric("amount_mm", "SUM", "Precipitation (mm)"),
         "row_limit": 10, "show_legend": True, "show_labels": True, "label_type": "key_percent",
     }))
-    charts.append(store_chart("Prediction · days that 10 L covers over 1 m²", "prediction_line", predictions, owner, {
+    charts.append(store_chart("Prediction · estimated water duration (days)", "prediction_line", predictions, owner, {
         "viz_type": "echarts_timeseries_line", "x_axis": "day", "time_grain_sqla": "P1D",
         "metrics": [sql_metric("estimated_days", "AVG", "Estimated days")],
-        "groupby": ["scenario"], "row_limit": 2000, "show_legend": True, "y_axis_format": ",.2f",
+        "groupby": ["prediction_series"], "row_limit": 12000, "show_legend": True, "y_axis_format": ",.2f",
     }))
     charts.append(store_chart("Prediction details · historical start dates", "prediction_table", predictions, owner, {
-        "viz_type": "table", "query_mode": "raw", "row_limit": 2000, "page_length": 10,
+        "viz_type": "table", "query_mode": "raw", "row_limit": 12000, "page_length": 10,
         "all_columns": ["day", "location", "scenario", "water_litres", "area_m2",
                         "estimated_days", "depletion_date", "covered_days", "status"],
         "order_by_cols": [json.dumps(["day", True])], "include_search": True,
@@ -202,18 +199,38 @@ def seed_dashboard(app, uri):
     dates = filter_config("dates", "Date range", "filter_time", [{}],
                           {"extraFormData": {"time_range": "No filter"},
                            "filterState": {"value": "No filter"}})
+    def option_filter(key, label, targets, included_charts, default=None, multi=False):
+        default_mask = {}
+        if default is not None:
+            default_mask = {"extraFormData": {"filters": [{"col": key, "op": "IN", "val": [default]}]},
+                            "filterState": {"value": [default], "label": str(default)}}
+        item = filter_config(key, label, "filter_select",
+                             [{"datasetId": ds.id, "column": {"name": key}} for ds in targets],
+                             default_mask, {"multiSelect": multi, "enableEmptyFilter": False,
+                                            "defaultToFirstItem": False})
+        item["scope"]["excluded"] = [chart.id for chart in charts if chart not in included_charts]
+        return item
+
+    filters = [
+        location, dates,
+        option_filter("month", "Calendar month", [table, pie, predictions], charts, multi=True),
+        option_filter("series", "Weather comparison", [table], charts[:4], multi=True),
+        option_filter("scenario", "Crop demand scenario", [predictions], charts[-2:], multi=True),
+        option_filter("water_litres", "Water available (L)", [predictions], charts[-2:], 10),
+        option_filter("area_m2", "Plot area (m²)", [predictions], charts[-2:], 1),
+    ]
     if dashboard is None:
         dashboard = Dashboard(dashboard_title="Tashkent Irrigation Observatory", slug=SLUG,
                               owners=[owner], published=True)
         db.session.add(dashboard)
-    version = "github-postgres-prediction-v1"
+    version = "github-csv-automatic-prediction-v2"
     metadata = json.loads(dashboard.json_metadata or "{}")
     if metadata.get("weather_dashboard_version") != version:
         dashboard.slices = charts
         dashboard.position_json = json.dumps(dashboard_layout(charts))
         dashboard.json_metadata = json.dumps({
             **metadata, "weather_dashboard_version": version,
-            "native_filter_configuration": [location, dates],
+            "native_filter_configuration": filters,
         })
     db.session.commit()
     print(f"Created dashboard with {len(charts)} charts at /superset/dashboard/{SLUG}/", flush=True)

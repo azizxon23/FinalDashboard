@@ -58,15 +58,15 @@ CREATE TABLE IF NOT EXISTS weather.location_scenario (
 
 CREATE OR REPLACE VIEW weather.dashboard_weather AS
 SELECT o.day::timestamp AS day, l.name AS location, 'Selected location'::text AS series,
-       o.rainfall_mm, o.et0_mm, o.et0_mm - o.precipitation_mm AS balance_mm, o.temperature_c
+       o.rainfall_mm, o.et0_mm, o.et0_mm - o.precipitation_mm AS balance_mm, o.temperature_c, to_char(o.day, 'MM') AS month
 FROM weather.observation o JOIN weather.location l USING (location_id)
 UNION ALL
 SELECT g.day::timestamp, l.name, 'Estimated global land average',
-       g.rainfall_mm, g.et0_mm, g.et0_mm - g.precipitation_mm, g.temperature_c
+       g.rainfall_mm, g.et0_mm, g.et0_mm - g.precipitation_mm, g.temperature_c, to_char(g.day, 'MM')
 FROM weather.global_observation g CROSS JOIN weather.location l;
 
 CREATE OR REPLACE VIEW weather.precipitation_mix AS
-SELECT o.day::timestamp AS day, l.name AS location, part.component, part.amount_mm
+SELECT o.day::timestamp AS day, l.name AS location, part.component, part.amount_mm, to_char(o.day, 'MM') AS month
 FROM weather.observation o
 JOIN weather.location l USING (location_id)
 CROSS JOIN LATERAL (
@@ -113,9 +113,13 @@ $$;
 
 CREATE OR REPLACE VIEW weather.prediction_scenarios AS
 SELECT o.day::timestamp AS day, l.name AS location, s.label AS scenario,
-       s.kc, 10::numeric AS water_litres, 1::numeric AS area_m2,
-       p.estimated_days, p.depletion_date, p.covered_days, p.status
+       s.kc, volume.litres AS water_litres, area.m2 AS area_m2,
+       p.estimated_days, p.depletion_date, p.covered_days, p.status,
+       to_char(o.day, 'MM') AS month,
+       s.label || ' · ' || volume.litres || ' L / ' || area.m2 || ' m²' AS prediction_series
 FROM weather.observation o JOIN weather.location l USING (location_id)
 JOIN weather.location_scenario ls USING (location_id)
 JOIN weather.crop_scenario s USING (scenario_id)
-CROSS JOIN LATERAL weather.predict_water_duration(o.location_id, o.day, 10, 1, s.scenario_id, 30) p;
+CROSS JOIN (VALUES (5::numeric), (10::numeric), (20::numeric)) AS volume(litres)
+CROSS JOIN (VALUES (0.5::numeric), (1::numeric), (2::numeric)) AS area(m2)
+CROSS JOIN LATERAL weather.predict_water_duration(o.location_id, o.day, volume.litres, area.m2, s.scenario_id, 30) p;

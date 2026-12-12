@@ -1,7 +1,7 @@
--- 1 / GitHub provenance. Each row represents an actual verified Docker download.
+-- 1 / GitHub provenance. Each row represents an CSV delivered by the Docker Git build.
 SELECT filename, github_url, sha256, loaded_at FROM weather.source_file ORDER BY filename;
 
--- 2 / Downloaded source record after PostgreSQL split the arrays into daily rows.
+-- 2 / Downloaded source record after PostgreSQL converted the CSV fields to typed columns.
 SELECT l.name, o.day, o.rainfall_mm, o.precipitation_mm, o.et0_mm,
        o.temperature_c, o.humidity_pct, o.wind_kmh
 FROM weather.observation o JOIN weather.location l USING (location_id)
@@ -39,5 +39,5 @@ SELECT * FROM weather.predict_water_duration('bektemir', DATE '2025-07-01', 10, 
 -- 8 / Same inputs as Superset's prediction chart and table.
 SELECT day::date, location, scenario, water_litres, area_m2, estimated_days, depletion_date, status
 FROM weather.prediction_scenarios
-WHERE day = DATE '2025-07-01' AND location = 'Bektemir'
+WHERE day = DATE '2025-07-01' AND location = 'Bektemir' AND water_litres = 10 AND area_m2 = 1
 ORDER BY kc;

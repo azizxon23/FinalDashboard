@@ -4,3 +4,7 @@
 !superset/superset_config.py
 !superset/schema.sql
 !superset/transform.sql
+!data/
+!data/locations.csv
+!data/tashkent-weather-2025.csv
+!data/global-weather-2025.csv
