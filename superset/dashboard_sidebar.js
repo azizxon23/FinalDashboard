@@ -79,12 +79,14 @@
   }
 
   function mount() {
-    const bar = document.querySelector('[data-test="filter-bar"]');
-    const panel = bar?.querySelector(":scope > div.open:not([role=button])");
-    const scrollArea = panel && [...panel.children].find(element => getComputedStyle(element).overflowY === "auto");
-    if (scrollArea && !scrollArea.querySelector("#weather-sidebar-form")) {
-      scrollArea.prepend(sidebarForm());
+    if (document.getElementById("weather-sidebar-form")) return;
+    // The district label is generated from the configured native filter ID.
+    const district = document.getElementById("filter-name-NATIVE_FILTER-location");
+    let panel = district?.parentElement;
+    while (panel && getComputedStyle(panel).overflowY !== "auto") {
+      panel = panel.parentElement;
     }
+    if (panel && panel !== document.body) panel.prepend(sidebarForm());
   }
 
   mount();
