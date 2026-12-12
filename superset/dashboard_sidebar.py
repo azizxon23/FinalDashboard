@@ -1,13 +1,16 @@
 """Add presentation controls to this project's native Superset dashboard."""
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from hashlib import sha256
 from pathlib import Path
 
 from flask import request, send_from_directory
+from markupsafe import escape
 
 FIRST_DAY = date(2025, 1, 1)
 END_EXCLUSIVE = date(2026, 1, 1)
 FILES = Path(__file__).resolve().parent
+SCRIPT_VERSION = sha256((FILES / "dashboard_sidebar.js").read_bytes()).hexdigest()[:12]
 
 
 def dashboard_date(value, default):
@@ -47,5 +50,7 @@ def register(app):
                 and response.status_code == 200 and response.mimetype == "text/html"):
             html = response.get_data(as_text=True)
             html = html.replace("</head>", '<link rel="stylesheet" href="/weather-sidebar.css"></head>', 1)
-            response.set_data(html.replace("</body>", '<script src="/weather-sidebar.js" defer></script></body>', 1))
+            nonce = escape(getattr(request, "csp_nonce", ""))
+            script = f'<script nonce="{nonce}" src="/weather-sidebar.js?v={SCRIPT_VERSION}" defer></script>'
+            response.set_data(html.replace("</body>", script + "</body>", 1))
         return response
