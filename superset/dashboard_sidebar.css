@@ -5,15 +5,20 @@
 #weather-sidebar-form label { display: grid; gap: 4px; font-weight: 500; }
 #weather-sidebar-form input, #weather-sidebar-form select {
   box-sizing: border-box;
-  border: 1px solid var(--ant-color-border, #d9d9d9);
+  border: 1px solid var(--weather-input-border, currentColor);
   border-radius: 6px;
   padding: 5px 11px;
   min-height: 32px;
   width: 100%;
   font: inherit;
   font-weight: 400;
-  background: var(--ant-color-bg-container, Canvas);
-  color: inherit;
+  background: var(--weather-input-bg, transparent);
+  color: var(--weather-input-text, inherit);
 }
 #weather-sidebar-form [role=alert] { margin: 0; color: #a62216; }
+#weather-sidebar-form input::placeholder { color: var(--weather-input-text, currentColor); opacity: .65; }
+#weather-sidebar-form option {
+  background: var(--weather-input-bg, Canvas);
+  color: var(--weather-input-text, CanvasText);
+}
 button[hidden] { display: none !important; }

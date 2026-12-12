@@ -105,8 +105,26 @@
     return form;
   }
 
+  function matchNativeColors(form) {
+    const native = document.querySelector('[aria-label="NATIVE_FILTER-scenario"] .ant-select-selector');
+    if (!native) return;
+    const style = getComputedStyle(native);
+    const colors = {
+      "--weather-input-bg": style.backgroundColor,
+      "--weather-input-text": style.color,
+      "--weather-input-border": style.borderTopColor,
+    };
+    for (const [name, value] of Object.entries(colors)) {
+      if (form.style.getPropertyValue(name) !== value) form.style.setProperty(name, value);
+    }
+  }
+
   function mount() {
-    if (document.getElementById("weather-sidebar-form")) return;
+    const existing = document.getElementById("weather-sidebar-form");
+    if (existing) {
+      matchNativeColors(existing);
+      return;
+    }
     const district = document.getElementById("filter-name-NATIVE_FILTER-location");
     const scenario = document.getElementById("filter-name-NATIVE_FILTER-scenario");
     const series = document.getElementById("filter-name-NATIVE_FILTER-series");
@@ -122,7 +140,9 @@
     const nativeApply = actions.find(button => button.textContent.trim() === "Apply filters");
     if (!nativeApply) return;
 
-    list.insertBefore(sidebarForm(nativeApply), scenarioRow);
+    const form = sidebarForm(nativeApply);
+    matchNativeColors(form);
+    list.insertBefore(form, scenarioRow);
     const apply = document.createElement("button");
     apply.id = "weather-sidebar-apply";
     apply.type = "submit";
@@ -136,5 +156,5 @@
   }
 
   mount();
-  new MutationObserver(mount).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  new MutationObserver(mount).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "data-theme"] });
 })();
