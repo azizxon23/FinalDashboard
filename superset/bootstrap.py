@@ -14,7 +14,7 @@ from superset.app import create_app
 FILES = Path(__file__).resolve().parent
 DATA_FILES = ("locations.csv", "tashkent-weather-2025.csv", "global-weather-2025.csv")
 SCHEMA = "weather"
-TABLE = "dashboard_weather_filtered"
+TABLE = "dashboard_weather"
 SLUG = "tashkent-irrigation"
 CITY = "Tashkent city reference"
 GLOBAL = "Estimated global land average"
@@ -64,16 +64,15 @@ def seed_weather(uri):
     print(f"PostgreSQL transformed {local} local days and {global_count} global days.", flush=True)
 
 
-def dataset(database, owner, name, columns, sql):
+def dataset(database, owner, name, columns):
     table = db.session.query(SqlaTable).filter_by(database=database, schema=SCHEMA, table_name=name).first()
     if table is None:
         table = SqlaTable(table_name=name, schema=SCHEMA, database=database, owners=[owner],
                           main_dttm_col="day")
         db.session.add(table)
-    table.sql = sql
     existing = {column.column_name for column in table.columns}
     table.columns.extend(
-        TableColumn(column_name=column, type=kind, is_dttm=column in ("day", "bucket"), filterable=True, groupby=True)
+        TableColumn(column_name=column, type=kind, is_dttm=column == "day", filterable=True, groupby=True)
         for column, kind in columns.items() if column not in existing
     )
     db.session.flush()
@@ -102,43 +101,11 @@ def sql_metric(column, aggregate, label):
             "label": label, "optionName": column, "hasCustomLabel": True}
 
 
-# Superset forwards dashboard URL inputs to the virtual datasets. Values are
-# validated before interpolation, and where_in quotes the location as a SQL literal.
-LOCATION = "{{ [url_param('weather_location', 'Tashkent city reference', escape_result=False)] | where_in }}"
-GRAIN = "{{ dashboard_grain(url_param('weather_grain', 'month')) }}"
-START = "{{ dashboard_date(url_param('weather_from', '2025-01-01'), '2025-01-01') }}"
-END = "{{ dashboard_date(url_param('weather_until', '2026-01-01'), '2026-01-01') }}"
-WATER = "{{ dashboard_amount(url_param('weather_water', '10'), '10', 1000000) }}"
-AREA = "{{ dashboard_amount(url_param('weather_area', '1'), '1', 1000000) }}"
-
-def weather_sql(view, bucket=False):
-    extra = f", date_trunc('{GRAIN}', day) AS bucket" if bucket else ""
-    return f"""SELECT *{extra} FROM weather.{view}
-               WHERE location IN {LOCATION}
-                 AND day >= DATE '{START}' AND day < DATE '{END}'"""
-
-
-def prediction_sql():
-    return f"""
-        SELECT o.day::timestamp AS day, date_trunc('{GRAIN}', o.day::timestamp) AS bucket,
-               l.name AS location, s.label AS scenario, {WATER}::numeric AS water_litres,
-               {AREA}::numeric AS area_m2, p.estimated_days, p.depletion_date, p.status,
-               to_char(o.day, 'MM') AS month
-        FROM weather.observation o JOIN weather.location l USING (location_id)
-        JOIN weather.location_scenario ls USING (location_id)
-        JOIN weather.crop_scenario s USING (scenario_id)
-        CROSS JOIN LATERAL weather.predict_water_duration(
-            o.location_id, o.day, {WATER}, {AREA}, s.scenario_id, 30
-        ) p
-        WHERE l.name IN {LOCATION} AND o.day >= DATE '{START}' AND o.day < DATE '{END}'
-    """
-
-
 def make_chart(title, column, aggregate, table, owner):
     metric = sql_metric(column, aggregate, title)
     form = {
         "datasource": f"{table.id}__table", "viz_type": "echarts_timeseries_bar" if column == "rainfall_mm" else "echarts_timeseries_line",
-        "x_axis": "bucket", "time_grain_sqla": "P1D", "time_range": "No filter",
+        "x_axis": "day", "time_grain_sqla": "P1M", "time_range": "No filter",
         "metrics": [metric], "groupby": ["series"], "row_limit": 10000,
         "order_desc": False, "show_legend": True, "legendType": "scroll",
         "legendOrientation": "top", "truncateYAxis": True,
@@ -153,14 +120,6 @@ def dashboard_layout(charts):
         "DASHBOARD_VERSION_KEY": "v2",
         "ROOT_ID": {"id": "ROOT_ID", "type": "ROOT", "children": ["GRID_ID"]},
         "GRID_ID": {"id": "GRID_ID", "type": "GRID", "children": [], "parents": ["ROOT_ID"]},
-    }
-    result["GRID_ID"]["children"].append("ROW-controls")
-    result["ROW-controls"] = {"id": "ROW-controls", "type": "ROW", "children": ["MARKDOWN-controls"],
-                              "parents": ["ROOT_ID", "GRID_ID"], "meta": {"background": "BACKGROUND_TRANSPARENT"}}
-    result["MARKDOWN-controls"] = {
-        "id": "MARKDOWN-controls", "type": "MARKDOWN", "children": [],
-        "parents": ["ROOT_ID", "GRID_ID", "ROW-controls"],
-        "meta": {"width": 12, "height": 10, "code": "[Choose dates, grouping, water, and plot area](/weather-dashboard/)"},
     }
     for index in range((len(charts) + 1) // 2):
         row_id = f"ROW-{index}"
@@ -202,35 +161,44 @@ def seed_dashboard(app, uri):
         db.session.flush()
     common = {"day": "TIMESTAMP", "location": "TEXT", "month": "TEXT"}
     table = dataset(database, owner, TABLE, {
-        **common, "bucket": "TIMESTAMP", "series": "TEXT",
-        **{key: "NUMERIC" for _, key, _ in CHARTS},
-    }, weather_sql("dashboard_weather", bucket=True))
-    pie = dataset(database, owner, "precipitation_mix_filtered", {
+        **common, "series": "TEXT", **{key: "NUMERIC" for _, key, _ in CHARTS},
+    })
+    pie = dataset(database, owner, "precipitation_mix", {
         **common, "component": "TEXT", "amount_mm": "NUMERIC",
-    }, weather_sql("precipitation_mix"))
-    predictions = dataset(database, owner, "prediction_scenarios_filtered", {
-        **common, "bucket": "TIMESTAMP", "scenario": "TEXT",
+    })
+    predictions = dataset(database, owner, "prediction_scenarios", {
+        **common, "scenario": "TEXT", "kc": "NUMERIC",
         "water_litres": "NUMERIC", "area_m2": "NUMERIC", "estimated_days": "NUMERIC",
-        "depletion_date": "DATE", "status": "TEXT",
-    }, prediction_sql())
+        "depletion_date": "DATE", "covered_days": "INTEGER", "status": "TEXT", "prediction_series": "TEXT",
+    })
     charts = [make_chart(*spec, table, owner) for spec in CHARTS]
     charts.append(store_chart("Precipitation composition (water equivalent)", "precipitation_mix", pie, owner, {
         "viz_type": "pie", "groupby": ["component"], "metric": sql_metric("amount_mm", "SUM", "Precipitation (mm)"),
         "row_limit": 10, "show_legend": True, "show_labels": True, "label_type": "key_percent",
     }))
     charts.append(store_chart("Prediction · estimated water duration (days)", "prediction_line", predictions, owner, {
-        "viz_type": "echarts_timeseries_line", "x_axis": "bucket", "time_grain_sqla": "P1D",
+        "viz_type": "echarts_timeseries_line", "x_axis": "day", "time_grain_sqla": "P1D",
         "metrics": [sql_metric("estimated_days", "AVG", "Estimated days")],
-        "groupby": ["scenario"], "row_limit": 12000, "show_legend": True, "y_axis_format": ",.2f",
+        "groupby": ["prediction_series"], "row_limit": 12000, "show_legend": True, "y_axis_format": ",.2f",
     }))
     charts.append(store_chart("Prediction details · historical start dates", "prediction_table", predictions, owner, {
         "viz_type": "table", "query_mode": "raw", "row_limit": 12000, "page_length": 10,
         "all_columns": ["day", "location", "scenario", "water_litres", "area_m2",
-                        "estimated_days", "depletion_date", "status"],
+                        "estimated_days", "depletion_date", "covered_days", "status"],
         "order_by_cols": [json.dumps(["day", True])], "include_search": True,
         "granularity_sqla": "day",
     }))
     db.session.flush()
+    location = filter_config(
+        "location", "District", "filter_select",
+        [{"datasetId": ds.id, "column": {"name": "location"}} for ds in (table, pie, predictions)],
+        {"extraFormData": {"filters": [{"col": "location", "op": "IN", "val": [CITY]}]},
+         "filterState": {"value": [CITY], "label": CITY}},
+        {"multiSelect": False, "enableEmptyFilter": False, "defaultToFirstItem": True},
+    )
+    dates = filter_config("dates", "Date range", "filter_time", [{}],
+                          {"extraFormData": {"time_range": "No filter"},
+                           "filterState": {"value": "No filter"}})
     def option_filter(key, label, targets, included_charts, default=None, multi=False):
         default_mask = {}
         if default is not None:
@@ -244,15 +212,18 @@ def seed_dashboard(app, uri):
         return item
 
     filters = [
+        location, dates,
         option_filter("month", "Calendar month", [table, pie, predictions], charts, multi=True),
         option_filter("series", "Weather comparison", [table], charts[:4], multi=True),
         option_filter("scenario", "Crop demand scenario", [predictions], charts[-2:], multi=True),
+        option_filter("water_litres", "Water available (L)", [predictions], charts[-2:], 10),
+        option_filter("area_m2", "Plot area (m²)", [predictions], charts[-2:], 1),
     ]
     if dashboard is None:
         dashboard = Dashboard(dashboard_title="Tashkent Irrigation Observatory", slug=SLUG,
                               owners=[owner], published=True)
         db.session.add(dashboard)
-    version = "weather-period-controls-v3"
+    version = "github-csv-automatic-prediction-v2"
     metadata = json.loads(dashboard.json_metadata or "{}")
     if metadata.get("weather_dashboard_version") != version:
         dashboard.slices = charts

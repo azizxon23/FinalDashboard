@@ -8,7 +8,7 @@ Start Docker Desktop. In the dashboard project folder in VS Code, run:
 python3 superset/start.py
 ```
 
-Open the [local Superset dashboard](http://localhost:8089/weather-dashboard/). Sign in as `admin`. The generated password is the value of `DASHBOARD_ADMIN_PASSWORD` in `superset/.env`. For DBeaver, open the **Tashkent Weather** PostgreSQL connection. Use host `127.0.0.1`, port `55432`, database `superset`, username `weather_reader`, and the `WEATHER_READER_PASSWORD` from the same file. Keep the credentials file private.
+Open the [local Superset dashboard](http://localhost:8089/superset/dashboard/tashkent-irrigation/). Sign in as `admin`. The generated password is the value of `DASHBOARD_ADMIN_PASSWORD` in `superset/.env`. For DBeaver, open the **Tashkent Weather** PostgreSQL connection. Use host `127.0.0.1`, port `55432`, database `superset`, username `weather_reader`, and the `WEATHER_READER_PASSWORD` from the same file. Keep the credentials file private.
 
 ## 1. Show the dataset and the Docker connection
 
@@ -38,7 +38,7 @@ Statements 3–5 in [presentation.sql](presentation.sql) demonstrate these relat
 
 ## 3. Show the Superset visuals
 
-Choose **Bektemir**, enter **01.10.2025** and **31.12.2025**, pick **Monthly**, and click **Update dashboard**. Both dates are included. Weekly groups start on Monday. The prediction details table shows individual start dates, while the prediction chart averages the estimated duration within each selected time group. You can type a water volume and plot area to two decimal places. The Superset sidebar still lets you refine the calendar months, weather comparison, and crop-demand scenarios.
+Set **District** to **Bektemir**, use October 1, 2025 through January 1, 2026 (exclusive), and click **Apply filters**. You can also select calendar months or choose which weather series to show. For the prediction, choose a crop-demand scenario, 5/10/20 L, and 0.5/1/2 m². The weather comparison filter applies to the weather time series. The three prediction inputs apply to the prediction chart and table.
 
 - The **rainfall bar chart** compares monthly totals.
 - The **ET₀, ET₀ minus precipitation, and temperature lines** show how the values change over time. A negative ET₀-minus-precipitation means precipitation exceeded reference demand.
@@ -53,7 +53,7 @@ Ask **How long could 10 L cover the modeled crop water demand on a 1 m² plot un
 
 For each day, PostgreSQL calculates **daily demand (L) = ET₀ (mm) × crop coefficient × plot area (m²)**. One millimetre over one square metre equals one litre. For example, if ET₀ is 4 mm and the coefficient is 1, demand on a 1 m² plot is 4 L that day. PostgreSQL adds daily demand until it reaches 10 L. On the crossing day it estimates a fraction of a day, assuming an even rate within the day. If the available record ends first, the table shows the status and leaves the estimated duration blank.
 
-Use July 1, 2025 as the start date. Run statement 7, then change 10 to 20 litres or change the area from 1 m² to 2 m². Statement 8 displays the same values Superset reads with 10 L and 1 m². In Superset, change **Water available** to 20 L and click **Update dashboard**. The prediction chart and table rerun the PostgreSQL query automatically. The coefficients 0.70, 1.00 and 1.15 are illustrative scenarios. Explain that this is a historical weather replay and a baseline for your dissertation. It estimates how long water could cover crop demand under the assumptions. Actual field estimates need rainfall effectiveness, soil storage, irrigation losses, and crop-stage measurements. [FAO-56 crop coefficient method](https://www.fao.org/4/x0490e/x0490e0a.htm)
+Use July 1, 2025 as the start date. Run statement 7, then change 10 to 20 litres or change the area from 1 m² to 2 m². Statement 8 displays the same values Superset reads with 10 L and 1 m². In Superset, change **Water available** to 20 L and click **Apply filters**. The prediction chart and table rerun the PostgreSQL query automatically. The coefficients 0.70, 1.00 and 1.15 are illustrative scenarios. Explain that this is a historical weather replay and a baseline for your dissertation. It estimates how long water could cover crop demand under the assumptions. Actual field estimates need rainfall effectiveness, soil storage, irrigation losses, and crop-stage measurements. [FAO-56 crop coefficient method](https://www.fao.org/4/x0490e/x0490e0a.htm)
 
 ### Show exactly how the prediction is linked in Docker
 
@@ -70,6 +70,6 @@ GitHub code and CSVs → Docker build and init → PostgreSQL source_file → we
                                   Superset chart and table in Docker
 ```
 
-The Docker image contains the SQL definition. The init container applies it to the PostgreSQL service at internal hostname `db` on port 5432. When a filter changes, Superset queries the prediction dataset, which invokes the PostgreSQL function with the selected water volume and area. DBeaver can call the same function and inspect the same view over port 55432. Docker runs and connects the services, PostgreSQL performs the calculation, and Superset displays the returned results.
+The Docker image contains the SQL definition. The init container applies it to the PostgreSQL service at internal hostname `db` on port 5432. When a filter changes, Superset queries the prediction view, which invokes the PostgreSQL function. DBeaver can call the same function and inspect the same view over port 55432. Docker runs and connects the services, PostgreSQL performs the calculation, and Superset displays the returned results.
 
 To stop the containers and keep the database volume, run `docker compose stop` from this folder.
