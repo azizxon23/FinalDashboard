@@ -27,15 +27,14 @@
     return value.split("-").reverse().join(".");
   }
 
-  function sidebarForm() {
+  function sidebarForm(nativeApply) {
     const params = new URLSearchParams(location.search);
     const value = key => params.get(key) || defaults[key];
     const form = document.createElement("form");
     form.id = "weather-sidebar-form";
     form.innerHTML = `
-      <label>Start date <input name="from" placeholder="DD.MM.YYYY" required></label>
-      <label>End date <input name="through" placeholder="DD.MM.YYYY" required></label>
-      <small>DD.MM.YYYY, both dates included</small>
+      <label>Starting date <input name="from" placeholder="DD.MM.YYYY" required></label>
+      <label>End Date <input name="through" placeholder="DD.MM.YYYY" required></label>
       <label>Group charts by
         <select name="grain">
           <option value="day">Daily</option><option value="week">Weekly</option>
@@ -44,9 +43,7 @@
       </label>
       <label>Water available (L) <input name="water" type="number" step="0.01" min="0.01" max="1000000" required></label>
       <label>Plot area (m²) <input name="area" type="number" step="0.01" min="0.01" max="1000000" required></label>
-      <small>Ground surface receiving the water</small>
-      <p role="alert" hidden></p>
-      <button type="submit">Apply dates and prediction</button>`;
+      <p role="alert" hidden></p>`;
     const fields = form.elements;
     fields.from.value = displayDate(value("weather_from"));
     const exclusive = value("weather_until");
@@ -66,27 +63,76 @@
         message.hidden = false;
         return;
       }
-      // Keep Superset's key for the applied native district and scenario filters.
+      message.hidden = true;
       const next = new URL(location.href);
       next.searchParams.set("weather_from", start);
       next.searchParams.set("weather_until", offsetDay(end, 1));
       next.searchParams.set("weather_grain", fields.grain.value);
       next.searchParams.set("weather_water", fields.water.value);
       next.searchParams.set("weather_area", fields.area.value);
-      location.assign(next);
+      if (nativeApply.disabled) {
+        location.assign(next);
+        return;
+      }
+      // Wait for Superset to persist its native choices before refreshing the URL.
+      const replaceState = history.replaceState;
+      const finish = () => {
+        history.replaceState = replaceState;
+        clearTimeout(timeout);
+      };
+      const button = document.getElementById("weather-sidebar-apply");
+      button.disabled = true;
+      const timeout = setTimeout(() => {
+        finish();
+        button.disabled = false;
+        message.textContent = "Filters could not be applied. Please try again.";
+        message.hidden = false;
+      }, 12000);
+      history.replaceState = function (...args) {
+        const result = replaceState.apply(this, args);
+        const saved = new URL(location.href);
+        if (saved.searchParams.has("native_filters_key")) {
+          finish();
+          for (const key of Object.keys(defaults)) {
+            saved.searchParams.set(key, next.searchParams.get(key));
+          }
+          location.assign(saved);
+        }
+        return result;
+      };
+      nativeApply.click();
     });
     return form;
   }
 
   function mount() {
     if (document.getElementById("weather-sidebar-form")) return;
-    // The district label is generated from the configured native filter ID.
     const district = document.getElementById("filter-name-NATIVE_FILTER-location");
-    let panel = district?.parentElement;
-    while (panel && getComputedStyle(panel).overflowY !== "auto") {
-      panel = panel.parentElement;
+    const scenario = document.getElementById("filter-name-NATIVE_FILTER-scenario");
+    const series = document.getElementById("filter-name-NATIVE_FILTER-series");
+    if (!district || !scenario || !series) return;
+    let list = scenario.parentElement;
+    while (list && !list.contains(district)) list = list.parentElement;
+    if (!list || !list.contains(series)) return;
+    const scenarioRow = [...list.children].find(child => child.contains(scenario));
+    let panel = list.parentElement;
+    while (panel && getComputedStyle(panel).overflowY !== "auto") panel = panel.parentElement;
+    if (!panel || !scenarioRow) return;
+    const actions = [...panel.parentElement.querySelectorAll("button")];
+    const nativeApply = actions.find(button => button.textContent.trim() === "Apply filters");
+    if (!nativeApply) return;
+
+    list.insertBefore(sidebarForm(nativeApply), scenarioRow);
+    const apply = document.createElement("button");
+    apply.id = "weather-sidebar-apply";
+    apply.type = "submit";
+    apply.setAttribute("form", "weather-sidebar-form");
+    apply.className = nativeApply.className;
+    apply.textContent = "Apply filters";
+    nativeApply.before(apply);
+    for (const button of actions) {
+      if (button === nativeApply || button.textContent.trim() === "Clear all") button.hidden = true;
     }
-    if (panel && panel !== document.body) panel.prepend(sidebarForm());
   }
 
   mount();

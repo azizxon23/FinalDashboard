@@ -242,15 +242,14 @@ def seed_dashboard(app, uri):
 
     filters = [
         location,
-        option_filter("month", "Calendar month", [table, pie, predictions], charts, multi=True),
-        option_filter("series", "Weather comparison", [table], charts[:4], multi=True),
-        option_filter("scenario", "Crop demand scenario", [predictions], charts[-2:], multi=True),
+        option_filter("scenario", "Crop demands", [predictions], charts[-2:], multi=True),
+        option_filter("series", "Weather Comparison", [table], charts[:4], multi=True),
     ]
     if dashboard is None:
         dashboard = Dashboard(dashboard_title="Tashkent Irrigation Observatory", slug=SLUG,
                               owners=[owner], published=True)
         db.session.add(dashboard)
-    version = "superset-sidebar-controls-v4"
+    version = "superset-sidebar-controls-v5"
     metadata = json.loads(dashboard.json_metadata or "{}")
     if metadata.get("weather_dashboard_version") != version:
         dashboard.slices = charts
